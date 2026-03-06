@@ -1,0 +1,16 @@
+{
+  "name": "Wallpaper Maker",
+  "short_name": "WallMaker",
+  "description": "Lightweight wallpaper cropper — no Photoshop needed.",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0d0d0d",
+  "theme_color": "#0d0d0d",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect x='10' y='10' width='80' height='80' rx='8' fill='none' stroke='%23e8733a' stroke-width='6'/><rect x='25' y='25' width='50' height='50' rx='4' fill='%23e8733a' opacity='0.3'/></svg>",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
