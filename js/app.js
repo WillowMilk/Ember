@@ -4,7 +4,7 @@
   // ── Presets ──
   const PRESETS = [
     {
-      category: 'Standard (16:9)',
+      category: 'Desktop (16:9)',
       resolutions: [
         { label: '1080p', width: 1920, height: 1080 },
         { label: '1440p', width: 2560, height: 1440 },
@@ -18,6 +18,33 @@
         { label: '21:9 QHD', width: 3440, height: 1440 },
         { label: '32:9', width: 5120, height: 1440 },
       ]
+    },
+    {
+      category: 'Portrait / Mobile',
+      resolutions: [
+        { label: 'Phone FHD', width: 1080, height: 1920 },
+        { label: 'Phone 19.5:9', width: 1080, height: 2340 },
+        { label: 'Phone 21:9', width: 1080, height: 2520 },
+        { label: 'Phone QHD', width: 1440, height: 2560 },
+        { label: 'Tablet', width: 1536, height: 2048 },
+      ]
+    },
+    {
+      category: 'Social Media',
+      resolutions: [
+        { label: 'IG Post', width: 1080, height: 1350 },
+        { label: 'IG Story/Reel', width: 1080, height: 1920 },
+        { label: 'X Header', width: 1500, height: 500 },
+        { label: 'YT Thumbnail', width: 1280, height: 720 },
+      ]
+    },
+    {
+      category: 'Multi-Monitor',
+      resolutions: [
+        { label: 'Dual 1080p', width: 3840, height: 1080 },
+        { label: 'Dual 1440p', width: 5120, height: 1440 },
+        { label: 'Triple 1080p', width: 5760, height: 1080 },
+      ]
     }
   ];
 
@@ -29,11 +56,21 @@
     crop: { x: 0, y: 0, width: 0, height: 0 },
     target: { width: 1920, height: 1080 },
     format: 'png',
+    quality: 95,
+    originalImage: null,
+    rotation: 0,
+    flipH: false,
+    flipV: false,
     dragging: false,
     dragStartX: 0,
     dragStartY: 0,
     cropStartX: 0,
     cropStartY: 0,
+    resizing: false,
+    resizeHandle: null,
+    resizeStartX: 0,
+    resizeStartY: 0,
+    resizeCropStart: null,
     activePreset: '1920x1080'
   };
 
@@ -63,6 +100,13 @@
     els.formatSelect = $('#format-select');
     els.exportBtn = $('#export-btn');
     els.exportInfo = $('#export-info');
+    els.qualityRow = $('#quality-row');
+    els.qualitySlider = $('#quality-slider');
+    els.qualityValue = $('#quality-value');
+    els.rotateLeftBtn = $('#rotate-left-btn');
+    els.rotateRightBtn = $('#rotate-right-btn');
+    els.flipHBtn = $('#flip-h-btn');
+    els.flipVBtn = $('#flip-v-btn');
   }
 
   // ── Upload ──
@@ -96,6 +140,16 @@
       const file = e.dataTransfer.files[0];
       if (file && file.type.startsWith('image/')) handleFile(file);
     });
+
+    // Global drop — allows replacing image mid-edit
+    document.addEventListener('dragover', (e) => e.preventDefault());
+    document.addEventListener('drop', (e) => {
+      // Skip if the upload zone already handled it
+      if (e.target.closest('#drop-zone')) return;
+      e.preventDefault();
+      const file = e.dataTransfer.files[0];
+      if (file && file.type.startsWith('image/')) handleFile(file);
+    });
   }
 
   function handleFile(file) {
@@ -106,7 +160,13 @@
 
     const img = new Image();
     img.onload = () => {
+      state.originalImage = img;
       state.image = img;
+      state.rotation = 0;
+      state.flipH = false;
+      state.flipV = false;
+      els.flipHBtn.classList.remove('active');
+      els.flipVBtn.classList.remove('active');
       showEditor();
     };
     img.src = URL.createObjectURL(file);
@@ -120,14 +180,12 @@
     els.previewImg.src = state.image.src;
     els.imageInfo.textContent = `${state.image.naturalWidth} × ${state.image.naturalHeight}px — ${state.fileName}`;
 
-    // Wait for image to render in DOM
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        calculateDisplay();
-        recalcCrop();
-        updateExportInfo();
-      });
-    });
+    // Wait for layout to settle before measuring
+    setTimeout(() => {
+      calculateDisplay();
+      recalcCrop();
+      updateExportInfo();
+    }, 50);
   }
 
   function showUpload() {
@@ -135,8 +193,9 @@
     els.uploadScreen.classList.remove('hidden');
     els.fileInput.value = '';
 
-    if (state.image) {
-      URL.revokeObjectURL(state.image.src);
+    if (state.originalImage) {
+      URL.revokeObjectURL(state.originalImage.src);
+      state.originalImage = null;
       state.image = null;
     }
   }
@@ -183,6 +242,7 @@
   function recalcCrop() {
     const dw = state.display.width;
     const dh = state.display.height;
+    if (!dw || !dh) return;
     const ratio = state.target.width / state.target.height;
 
     let cropW, cropH;
@@ -197,6 +257,39 @@
     cropW = Math.round(cropW);
     cropH = Math.round(cropH);
 
+    state.crop = {
+      x: state.display.offsetX + Math.round((dw - cropW) / 2),
+      y: state.display.offsetY + Math.round((dh - cropH) / 2),
+      width: cropW,
+      height: cropH
+    };
+
+    updateCropOverlay();
+  }
+
+  function preserveCrop() {
+    const dw = state.display.width;
+    const dh = state.display.height;
+    if (!dw || !dh) return;
+
+    let cropW = state.crop.width;
+    let cropH = state.crop.height;
+    const ratio = state.target.width / state.target.height;
+
+    // Shrink only if crop doesn't fit in new display bounds
+    if (cropW > dw) {
+      cropW = dw;
+      cropH = cropW / ratio;
+    }
+    if (cropH > dh) {
+      cropH = dh;
+      cropW = cropH * ratio;
+    }
+
+    cropW = Math.round(cropW);
+    cropH = Math.round(cropH);
+
+    // Re-center on the image
     state.crop = {
       x: state.display.offsetX + Math.round((dw - cropW) / 2),
       y: state.display.offsetY + Math.round((dh - cropH) / 2),
@@ -229,6 +322,189 @@
     const overlay = els.cropOverlay;
     const container = els.container;
 
+    // ── Handle resize ──
+    const handles = overlay.querySelectorAll('.crop-handle');
+    handles.forEach(h => {
+      h.addEventListener('mousedown', startResize);
+      h.addEventListener('touchstart', startResize, { passive: false });
+    });
+
+    function startResize(e) {
+      if (!state.image) return;
+      e.preventDefault();
+      e.stopPropagation(); // Don't trigger drag
+      const pt = getPointer(e);
+      state.resizing = true;
+      state.resizeHandle = e.currentTarget.dataset.handle;
+      state.resizeStartX = pt.x;
+      state.resizeStartY = pt.y;
+      state.resizeCropStart = { ...state.crop };
+    }
+
+    document.addEventListener('mousemove', onResize);
+    document.addEventListener('touchmove', onResize, { passive: false });
+
+    function onResize(e) {
+      if (!state.resizing) return;
+      e.preventDefault();
+      const pt = getPointer(e);
+      const dx = pt.x - state.resizeStartX;
+      const dy = pt.y - state.resizeStartY;
+      const s = state.resizeCropStart;
+      const freeform = e.shiftKey;
+      const ratio = state.target.width / state.target.height;
+      const minSize = 40;
+
+      // Anchor is the opposite corner
+      let anchorX, anchorY, newX, newY, newW, newH;
+
+      if (state.resizeHandle === 'tl') {
+        anchorX = s.x + s.width;
+        anchorY = s.y + s.height;
+        newX = s.x + dx;
+        newY = s.y + dy;
+      } else if (state.resizeHandle === 'tr') {
+        anchorX = s.x;
+        anchorY = s.y + s.height;
+        newX = s.x;
+        newY = s.y + dy;
+      } else if (state.resizeHandle === 'bl') {
+        anchorX = s.x + s.width;
+        anchorY = s.y;
+        newX = s.x + dx;
+        newY = s.y;
+      } else {
+        anchorX = s.x;
+        anchorY = s.y;
+        newX = s.x;
+        newY = s.y;
+      }
+
+      if (freeform) {
+        // Freeform: independent width/height
+        if (state.resizeHandle === 'tl') {
+          newW = anchorX - newX;
+          newH = anchorY - newY;
+        } else if (state.resizeHandle === 'tr') {
+          newW = s.width + dx;
+          newH = anchorY - newY;
+          newX = anchorX;
+        } else if (state.resizeHandle === 'bl') {
+          newW = anchorX - newX;
+          newH = s.height + dy;
+          newY = anchorY;
+        } else {
+          newW = s.width + dx;
+          newH = s.height + dy;
+          newX = anchorX;
+          newY = anchorY;
+        }
+
+        newW = Math.max(minSize, newW);
+        newH = Math.max(minSize, newH);
+
+        // Clamp to image bounds
+        const imgLeft = state.display.offsetX;
+        const imgTop = state.display.offsetY;
+        const imgRight = imgLeft + state.display.width;
+        const imgBottom = imgTop + state.display.height;
+
+        if (state.resizeHandle === 'tl' || state.resizeHandle === 'bl') {
+          newX = Math.max(imgLeft, anchorX - newW);
+          newW = anchorX - newX;
+        } else {
+          newW = Math.min(newW, imgRight - anchorX);
+        }
+        if (state.resizeHandle === 'tl' || state.resizeHandle === 'tr') {
+          newY = Math.max(imgTop, anchorY - newH);
+          newH = anchorY - newY;
+        } else {
+          newH = Math.min(newH, imgBottom - anchorY);
+        }
+
+        state.crop.x = Math.round(state.resizeHandle === 'tr' || state.resizeHandle === 'br' ? anchorX : newX);
+        state.crop.y = Math.round(state.resizeHandle === 'bl' || state.resizeHandle === 'br' ? anchorY : newY);
+        state.crop.width = Math.round(newW);
+        state.crop.height = Math.round(newH);
+
+        // Update target and custom fields to match freeform dimensions
+        const scale = state.image.naturalWidth / state.display.width;
+        state.target.width = Math.round(state.crop.width * scale);
+        state.target.height = Math.round(state.crop.height * scale);
+        els.customW.value = state.target.width;
+        els.customH.value = state.target.height;
+        $$('.preset-btn').forEach(b => b.classList.remove('active'));
+        state.activePreset = '';
+
+      } else {
+        // Ratio-locked: derive size from the dominant axis
+        let rawW, rawH;
+
+        if (state.resizeHandle === 'tl') {
+          rawW = anchorX - (s.x + dx);
+          rawH = anchorY - (s.y + dy);
+        } else if (state.resizeHandle === 'tr') {
+          rawW = s.width + dx;
+          rawH = anchorY - (s.y + dy);
+        } else if (state.resizeHandle === 'bl') {
+          rawW = anchorX - (s.x + dx);
+          rawH = s.height + dy;
+        } else {
+          rawW = s.width + dx;
+          rawH = s.height + dy;
+        }
+
+        // Use whichever axis moved more to determine size
+        if (Math.abs(rawW / ratio) > Math.abs(rawH)) {
+          newW = Math.max(minSize, rawW);
+          newH = newW / ratio;
+        } else {
+          newH = Math.max(minSize, rawH);
+          newW = newH * ratio;
+        }
+
+        // Clamp to display bounds
+        const maxW = state.display.width;
+        const maxH = state.display.height;
+        if (newW > maxW) { newW = maxW; newH = newW / ratio; }
+        if (newH > maxH) { newH = maxH; newW = newH * ratio; }
+        if (newW < minSize || newH < minSize) return;
+
+        newW = Math.round(newW);
+        newH = Math.round(newH);
+
+        // Position based on anchor corner
+        if (state.resizeHandle === 'tl') {
+          state.crop.x = anchorX - newW;
+          state.crop.y = anchorY - newH;
+        } else if (state.resizeHandle === 'tr') {
+          state.crop.x = anchorX;
+          state.crop.y = anchorY - newH;
+        } else if (state.resizeHandle === 'bl') {
+          state.crop.x = anchorX - newW;
+          state.crop.y = anchorY;
+        } else {
+          state.crop.x = anchorX;
+          state.crop.y = anchorY;
+        }
+
+        state.crop.width = newW;
+        state.crop.height = newH;
+        clampCrop();
+      }
+
+      updateCropOverlay();
+      updateExportInfo();
+    }
+
+    document.addEventListener('mouseup', endResize);
+    document.addEventListener('touchend', endResize);
+
+    function endResize() {
+      state.resizing = false;
+      state.resizeHandle = null;
+    }
+
     // ── Drag ──
     overlay.addEventListener('mousedown', startDrag);
     overlay.addEventListener('touchstart', startDrag, { passive: false });
@@ -240,7 +516,9 @@
     document.addEventListener('touchend', endDrag);
 
     function startDrag(e) {
-      if (!state.image) return;
+      if (!state.image || state.resizing) return;
+      // Don't start drag if clicking a handle
+      if (e.target.closest('.crop-handle')) return;
       e.preventDefault();
       const pt = getPointer(e);
       state.dragging = true;
@@ -381,9 +659,19 @@
   function setupExport() {
     els.formatSelect.addEventListener('change', () => {
       state.format = els.formatSelect.value;
+      updateQualityVisibility();
+    });
+
+    els.qualitySlider.addEventListener('input', () => {
+      els.qualityValue.textContent = els.qualitySlider.value;
     });
 
     els.exportBtn.addEventListener('click', handleExport);
+  }
+
+  function updateQualityVisibility() {
+    const lossy = state.format === 'jpeg' || state.format === 'webp';
+    els.qualityRow.classList.toggle('hidden', !lossy);
   }
 
   function handleExport() {
@@ -409,6 +697,7 @@
     const mimeTypes = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' };
     const extensions = { png: 'png', jpeg: 'jpg', webp: 'webp' };
 
+    const quality = parseInt(els.qualitySlider.value) / 100;
     canvas.toBlob((blob) => {
       if (!blob) return;
       const url = URL.createObjectURL(blob);
@@ -419,11 +708,11 @@
       a.click();
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }, mimeTypes[state.format], 0.95);
+    }, mimeTypes[state.format], quality);
   }
 
   function updateExportInfo() {
-    if (!state.image) {
+    if (!state.image || !state.display.width) {
       els.exportInfo.textContent = '';
       return;
     }
@@ -438,6 +727,64 @@
       text += '\n⚠ Source is smaller than target — upscaling may reduce quality.';
     }
     els.exportInfo.textContent = text;
+  }
+
+  // ── Rotation & Flip ──
+  function applyTransform() {
+    // Build a new image from the original with current rotation + flip applied
+    const orig = state.originalImage;
+    const swapDims = state.rotation === 90 || state.rotation === 270;
+    const w = swapDims ? orig.naturalHeight : orig.naturalWidth;
+    const h = swapDims ? orig.naturalWidth : orig.naturalHeight;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+
+    ctx.translate(w / 2, h / 2);
+    ctx.rotate((state.rotation * Math.PI) / 180);
+    if (state.flipH) ctx.scale(-1, 1);
+    if (state.flipV) ctx.scale(1, -1);
+    ctx.drawImage(orig, -orig.naturalWidth / 2, -orig.naturalHeight / 2);
+
+    const dataUrl = canvas.toDataURL();
+    const img = new Image();
+    img.onload = () => {
+      state.image = img;
+      els.previewImg.src = img.src;
+      els.imageInfo.textContent = `${img.naturalWidth} × ${img.naturalHeight}px — ${state.fileName}`;
+      setTimeout(() => {
+        calculateDisplay();
+        preserveCrop();
+        updateExportInfo();
+      }, 50);
+    };
+    img.src = dataUrl;
+  }
+
+  function setupTransforms() {
+    els.rotateLeftBtn.addEventListener('click', () => {
+      state.rotation = (state.rotation + 270) % 360;
+      applyTransform();
+    });
+
+    els.rotateRightBtn.addEventListener('click', () => {
+      state.rotation = (state.rotation + 90) % 360;
+      applyTransform();
+    });
+
+    els.flipHBtn.addEventListener('click', () => {
+      state.flipH = !state.flipH;
+      els.flipHBtn.classList.toggle('active', state.flipH);
+      applyTransform();
+    });
+
+    els.flipVBtn.addEventListener('click', () => {
+      state.flipV = !state.flipV;
+      els.flipVBtn.classList.toggle('active', state.flipV);
+      applyTransform();
+    });
   }
 
   // ── Resize handling ──
@@ -475,6 +822,7 @@
     setupCustomResolution();
     setupCrop();
     setupExport();
+    setupTransforms();
     setupResize();
     setupNav();
     registerSW();

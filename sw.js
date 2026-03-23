@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wallpaper-maker-v1';
+const CACHE_NAME = 'wallpaper-maker-v4';
 const ASSETS = [
   './',
   './index.html',
