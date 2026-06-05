@@ -59,6 +59,7 @@
     quality: 95,
     originalImage: null,
     rotation: 0,
+    freeRotation: 0,
     flipH: false,
     flipV: false,
     dragging: false,
@@ -107,6 +108,9 @@
     els.rotateRightBtn = $('#rotate-right-btn');
     els.flipHBtn = $('#flip-h-btn');
     els.flipVBtn = $('#flip-v-btn');
+    els.rotationSlider = $('#rotation-slider');
+    els.rotationValue = $('#rotation-value');
+    els.rotationReset = $('#rotation-reset');
   }
 
   // ── Upload ──
@@ -163,10 +167,13 @@
       state.originalImage = img;
       state.image = img;
       state.rotation = 0;
+      state.freeRotation = 0;
       state.flipH = false;
       state.flipV = false;
       els.flipHBtn.classList.remove('active');
       els.flipVBtn.classList.remove('active');
+      els.rotationSlider.value = 0;
+      els.rotationValue.value = '0.0';
       showEditor();
     };
     img.src = URL.createObjectURL(file);
@@ -733,17 +740,26 @@
   function applyTransform() {
     // Build a new image from the original with current rotation + flip applied
     const orig = state.originalImage;
-    const swapDims = state.rotation === 90 || state.rotation === 270;
-    const w = swapDims ? orig.naturalHeight : orig.naturalWidth;
-    const h = swapDims ? orig.naturalWidth : orig.naturalHeight;
+    const totalRotation = state.rotation + state.freeRotation;
+    const rad = (totalRotation * Math.PI) / 180;
+    const absCos = Math.abs(Math.cos(rad));
+    const absSin = Math.abs(Math.sin(rad));
+
+    // Bounding box for the rotated image
+    const w = Math.ceil(orig.naturalWidth * absCos + orig.naturalHeight * absSin);
+    const h = Math.ceil(orig.naturalWidth * absSin + orig.naturalHeight * absCos);
 
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d');
 
+    // Fill empty corners (visible at non-90° angles)
+    ctx.fillStyle = '#0d0d0d';
+    ctx.fillRect(0, 0, w, h);
+
     ctx.translate(w / 2, h / 2);
-    ctx.rotate((state.rotation * Math.PI) / 180);
+    ctx.rotate(rad);
     if (state.flipH) ctx.scale(-1, 1);
     if (state.flipV) ctx.scale(1, -1);
     ctx.drawImage(orig, -orig.naturalWidth / 2, -orig.naturalHeight / 2);
@@ -766,11 +782,17 @@
   function setupTransforms() {
     els.rotateLeftBtn.addEventListener('click', () => {
       state.rotation = (state.rotation + 270) % 360;
+      state.freeRotation = 0;
+      els.rotationSlider.value = 0;
+      els.rotationValue.value = '0.0';
       applyTransform();
     });
 
     els.rotateRightBtn.addEventListener('click', () => {
       state.rotation = (state.rotation + 90) % 360;
+      state.freeRotation = 0;
+      els.rotationSlider.value = 0;
+      els.rotationValue.value = '0.0';
       applyTransform();
     });
 
@@ -784,6 +806,45 @@
       state.flipV = !state.flipV;
       els.flipVBtn.classList.toggle('active', state.flipV);
       applyTransform();
+    });
+  }
+
+  // ── Free Rotation ──
+  function setupFreeRotation() {
+    let debounceTimer;
+
+    els.rotationSlider.addEventListener('input', () => {
+      state.freeRotation = parseFloat(els.rotationSlider.value);
+      els.rotationValue.value = state.freeRotation.toFixed(1);
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        if (state.image) applyTransform();
+      }, 100);
+    });
+
+    function applyFromInput() {
+      let val = parseFloat(els.rotationValue.value);
+      if (isNaN(val)) val = 0;
+      val = Math.max(-45, Math.min(45, val));
+      state.freeRotation = val;
+      els.rotationSlider.value = val;
+      els.rotationValue.value = val.toFixed(1);
+      if (state.image) applyTransform();
+    }
+
+    els.rotationValue.addEventListener('change', applyFromInput);
+    els.rotationValue.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        applyFromInput();
+      }
+    });
+
+    els.rotationReset.addEventListener('click', () => {
+      state.freeRotation = 0;
+      els.rotationSlider.value = 0;
+      els.rotationValue.value = '0.0';
+      if (state.image) applyTransform();
     });
   }
 
@@ -823,6 +884,7 @@
     setupCrop();
     setupExport();
     setupTransforms();
+    setupFreeRotation();
     setupResize();
     setupNav();
     registerSW();
